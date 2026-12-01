@@ -14,6 +14,7 @@ from ngclearn.utils.metric_utils import (
     measure_breadthOfTuningCurve,
     measure_fanoFactor,
     measure_firingRate,
+    measure_gaussian_KLD,
     measure_workload_entropy,
 )
 
@@ -150,3 +151,38 @@ def test_btc_closed_form_for_linearly_varying_responses():
     btc = measure_breadthOfTuningCurve(responses, preserve_batch=True)
     assert jnp.allclose(btc, jnp.array([0.9]), atol=1e-6)
     assert jnp.allclose(measure_breadthOfTuningCurve(responses), 0.9, atol=1e-6)
+
+
+## ---------------------------------------------------------------------
+## measure_gaussian_KLD
+## ---------------------------------------------------------------------
+
+@pytest.mark.parametrize("use_chol_prec", [True, False])
+def test_gaussian_kld_shifted_unit_normals(use_chol_prec):
+    """KL(N(0, 1) || N(1, 1)) = 0.5 * (1 - 0)^2 = 0.5."""
+    mu1 = jnp.array([[0.0]])
+    sigma1 = jnp.array([[1.0]])
+    mu2 = jnp.array([[1.0]])
+    sigma2 = jnp.array([[1.0]])
+    kld = measure_gaussian_KLD(mu1, sigma1, mu2, sigma2, use_chol_prec=use_chol_prec)
+    assert jnp.allclose(kld, 0.5, atol=1e-6)
+
+
+@pytest.mark.parametrize("use_chol_prec", [True, False])
+def test_gaussian_kld_2d_correlated_closed_form(use_chol_prec):
+    """Checks KL(N(mu1, Sigma1) || N(mu2, Sigma2)) against closed-form value."""
+    mu1 = jnp.array([[1.0, -0.5]])
+    sigma1 = jnp.array([[2.0, 0.5], [0.5, 1.0]])
+    mu2 = jnp.array([[0.0, 1.5]])
+    sigma2 = jnp.array([[1.5, -0.3], [-0.3, 2.5]])
+    kld = measure_gaussian_KLD(mu1, sigma1, mu2, sigma2, use_chol_prec=use_chol_prec)
+
+    diff = (mu2 - mu1)[0]
+    sigma2_inv = jnp.linalg.inv(sigma2)
+    expected = 0.5 * (
+        jnp.log(jnp.linalg.det(sigma2) / jnp.linalg.det(sigma1))
+        - 2.0
+        + jnp.trace(sigma2_inv @ sigma1)
+        + diff @ sigma2_inv @ diff
+    )
+    assert jnp.allclose(kld, expected, atol=1e-5)
