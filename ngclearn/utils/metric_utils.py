@@ -443,7 +443,7 @@ def measure_gaussian_KLD(mu1, Sigma1, mu2, Sigma2, use_chol_prec=True):
     quadratic_term = jnp.sum((jnp.matmul(delta_mu, Prec2) * delta_mu), axis=1, keepdims=True)
     #quadratic_term = jnp.matmul(jnp.matmul(delta_mu.T, Prec2), delta_mu) ## quadratic term of KL divergence
     # calc full KL divergence
-    kld = ((log_detSigma2 - log_detSigma1) + quadratic_term + trace_term + quadratic_term - D) * 0.5
+    kld = ((log_detSigma2 - log_detSigma1) + trace_term + quadratic_term - D) * 0.5
     return kld
 
 @partial(jit, static_argnums=[3])
