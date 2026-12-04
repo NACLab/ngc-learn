@@ -591,6 +591,7 @@ class SparseTensorSynapse(DenseSynapse):
             weights: jnp.ndarray,
             axis: int = 1,  # 0,
             order: int = 2,
+            norm_target : float = 1.0,
             epsilon: float = 1e-8
     ) -> jnp.ndarray:
         ## normalizes outgoing weights of each input neuron to a unit L2 norm;
@@ -632,7 +633,7 @@ class SparseTensorSynapse(DenseSynapse):
                 )
             )
         ## divide elementwise to ensure sum of squared outgoing weights for any input neuron equals exactly 1.0.
-        return weights / (outgoing_norms + epsilon)
+        return weights * (norm_target / (outgoing_norms + epsilon))
 
 
     @staticmethod  #@partial(jit, static_argnums=(2, 3, 4, 5, 6, 7, 8, 9))
