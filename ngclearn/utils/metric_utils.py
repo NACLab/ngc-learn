@@ -7,28 +7,42 @@ from functools import partial
 from ngcsimlib import deprecated
 from sklearn.metrics import confusion_matrix, precision_score, recall_score
 
-@partial(jit, static_argnums=[1])
-def measure_fanoFactor(spikes, preserve_batch=False):
+@partial(jit, static_argnums=[1, 2])
+def measure_fanoFactor(
+    spikes,
+    threshold_mask=0.01,
+    preserve_batch=False
+):
     """
-    Calculates the Fano factor, i.e., a secondary statistics that probes the
-    variability of a spike train within a particular time interval.
+    Calculates the Fano factor, i.e., a secondary statistic that probes the
+    variability of a spike train or trial count across a time interval / trials.
 
     Args:
-        spikes: full spike train matrix; shape is (T x D) where D is number of
-            neurons in a group/cluster
+        spikes: full spike train or trial-count matrix; shape is (T x D) where
+            T is number of time steps or trials, and D is number of neurons
 
-        preserve_batch: if True, will return one score per sample in batch
-            (Default: False), otherwise, returns scalar average score
+        threshold_mask: minimum mean activity required to include a neuron in
+            the Fano calculation (prevents 0/0 NaNs + silent-unit dilution)
+
+        preserve_batch: if True, returns a (1 x D) vector of Fano factors per neuron
+            (with silent neurons zeroed); otherwise returns a scalar mean across
+            active neurons
 
     Returns:
-        a 1 x D Fano factor vector (one factor per neuron) OR a single
-        average Fano factor across the neuronal group
+        a (1 x D) Fano factor vector OR a single scalar average Fano factor
     """
-    mu = jnp.mean(spikes, axis=0, keepdims=True)
-    sigSqr = jnp.square(jnp.std(spikes, axis=0, keepdims=True))
-    fano = sigSqr/mu
+    mu = jnp.mean(spikes, axis=0, keepdims=True) ## obtain mean
+    ## use ddof=1 when T > 1, for unbiased sample variance across trials
+    ddof = 1 if spikes.shape[0] > 1 else 0
+    sigSqr = jnp.var(spikes, axis=0, ddof=ddof, keepdims=True) ## obtain variance
+
+    ## calculate threshold-masked fano factor
+    active_mask = mu > threshold_mask
+    safe_mu = jnp.maximum(mu, 1e-8)
+    fano = jnp.where(active_mask, sigSqr / safe_mu, 0.0)
     if not preserve_batch:
-        fano = jnp.mean(fano)
+        n_active = jnp.maximum(1.0, jnp.sum(active_mask.astype(jnp.float32)))
+        fano = jnp.sum(fano) / n_active
     return fano
 
 @partial(jit, static_argnums=[1])
