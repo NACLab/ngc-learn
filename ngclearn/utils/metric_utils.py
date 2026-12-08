@@ -10,7 +10,7 @@ from sklearn.metrics import confusion_matrix, precision_score, recall_score
 @partial(jit, static_argnums=[1, 2])
 def measure_fanoFactor(
     spikes,
-    threshold_mask=0.01,
+    threshold_mask=0.0, #0.01
     preserve_batch=False
 ):
     """
