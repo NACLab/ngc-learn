@@ -1,4 +1,4 @@
-from jax import random, numpy as jnp, jit
+from jax import random, numpy as jnp, jit, nn
 from ngclearn.components.jaxComponent import JaxComponent
 from ngclearn.utils.distribution_generator import DistributionGenerator
 from ngcsimlib.logger import info
