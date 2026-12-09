@@ -62,6 +62,7 @@ class DenseSynapse(JaxComponent): ## base dense synaptic cable
             bias_init=None,
             g_conduct_factor=1.,
             p_release_mean=1.,
+            use_one_spike=False,
             p_conn=1.,
             max_delay_steps=0, ## "Tk"
             mask=None,
@@ -117,7 +118,7 @@ class DenseSynapse(JaxComponent): ## base dense synaptic cable
         pre_units = shape[0]
         self.p_release_mean = p_release_mean
         p_jitter = 0.1 ## NOTE: this is hard-coded jitter
-        self.use_one_spike = True #False
+        self.use_one_spike = use_one_spike #True #False
         self.p_release = jnp.ones((1, pre_units))
         if 0. < self.p_release_mean < 1.: ## if proper p(transmit) mean given
             self.p_release = random.uniform(
@@ -168,7 +169,7 @@ class DenseSynapse(JaxComponent): ## base dense synaptic cable
                 rP = raw_inputs * random.uniform(skey, raw_inputs.shape)
                 release_mask = nn.one_hot(jnp.argmax(rP, axis=1), num_classes=raw_inputs.shape[1], dtype=jnp.float32)
             ## apply stochastic transmission: fully sparse, event-driven signals
-            inputs = raw_inputs * release_mask
+            inputs = inputs * release_mask #raw_inputs * release_mask
             self.key.set(key) ## update noise key of this component
         ## else, leave inputs un-corrupted/untouched
 
