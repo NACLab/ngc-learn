@@ -8,29 +8,13 @@ from ngclearn import compilable
 from ngclearn import Compartment
 from ngclearn.components.synapses.patched import PatchedSynapse
 from ngclearn.components.synapses.patched.patchedSynapse import _create_multi_patch_synapses
-
-
-def _get_subnet(S, mask, n_keep):
-    """
-    Select the sub-network, i.e., the n_keep synapses with the highest score magnitudes.
-
-    Args:
-        S: synaptic score values (at time t)
-
-        mask: synaptic weight masking matrix (same shape as S)
-
-        n_keep: number of synapses to keep in the sub-network
-
-    Returns:
-        a binary sub-network matrix (same shape as S)
-    """
-    _S = jnp.where(mask > 0., jnp.abs(S), -jnp.inf)
-    threshold = jnp.sort(_S.flatten())[-n_keep]
-    return jnp.where(_S >= threshold, 1., 0.)
+from ngclearn.operations.score import get_score_fn
+from ngclearn.operations.score import get_subnet
 
 
 def _calc_update(
-        pre, post, W, S, mask, signVal=1., prior_type=None, prior_lmbda=0., pre_wght=1., post_wght=1.
+        pre, post, W, S, mask, signVal=1., prior_type=None, prior_lmbda=0., pre_wght=1., post_wght=1.,
+        score_type="popup"
 ):
     """
     Compute a tensor of adjustments to be applied to a synaptic score matrix.
@@ -57,13 +41,17 @@ def _calc_update(
 
         post_wght: post-synaptic weighting term (Default: 1.)
 
+        score_type: score type or name (Default: "popup")
+
     Returns:
         an update/adjustment matrix (for scores)
     """
 
     _pre = pre * pre_wght
     _post = post * post_wght
-    dS = jnp.matmul(_pre.T, _post) * W * jnp.sign(S)
+    dS_fx, _ = get_score_fn(score_type)
+    dW = jnp.matmul(_pre.T, _post)
+    dS = dS_fx(dW, W, S)
     dS_reg = 0.
 
     if prior_type == "l2" or prior_type == "ridge":
@@ -130,6 +118,9 @@ class ScorePatchedSynapse(PatchedSynapse):
 
         k: top k synapses kept in the sub-network (Default: 0.5)
 
+        score_type: score update and selection criterion to use (Default: "popup");
+            supported types include "popup" and "LTH"
+
         prior: a kernel to drive prior of this synaptic cable's scores;
             typically a tuple with 1st element as a string calling the name of
             prior to use and 2nd element as a floating point number
@@ -160,8 +151,8 @@ class ScorePatchedSynapse(PatchedSynapse):
 
     def __init__(
             self, name, shape, n_patch=1, stride_shape=(0,0), eta=0., weight_init=None, score_init=None,
-            k=0.5, prior=(None, 0.), sign_value=1., optim_type="sgd", pre_wght=1., post_wght=1., p_conn=1.,
-            resist_scale=1., batch_size=1, **kwargs
+            k=0.5, score_type="popup", prior=(None, 0.), sign_value=1., optim_type="sgd", pre_wght=1.,
+            post_wght=1., p_conn=1., resist_scale=1., batch_size=1, **kwargs
     ):
         super().__init__(
             name, shape, n_patch, stride_shape, weight_init, None, resist_scale, p_conn, batch_size, **kwargs
@@ -177,6 +168,7 @@ class ScorePatchedSynapse(PatchedSynapse):
         self.eta = eta
         self.sign_value = sign_value
         self.k = k
+        self.score_type = score_type
         n_active = jnp.sum(self.w_masks)            # w_masks  is the structural mask (block matrix mask)
         self.n_keep = int(k * n_active)             # selects among structurally available synapses
 
@@ -198,17 +190,18 @@ class ScorePatchedSynapse(PatchedSynapse):
         self.pre = Compartment(self.preVals)
         self.post = Compartment(self.postVals)
         self.scores = Compartment(scores)
-        self.subnet = Compartment(_get_subnet(scores, self.w_masks, self.n_keep))
+        self.subnet = Compartment(get_subnet(scores, self.w_masks, self.score_type, n_keep=self.n_keep))
         self.dScores = Compartment(jnp.zeros(self.shape))
 
         self.opt_params = Compartment(get_opt_init_fn(optim_type)([self.scores.get()]), auto_save=False)
 
     @staticmethod
-    def _compute_update(mask, sign_value, prior_type, prior_lmbda, pre_wght, post_wght, pre, post, weights, scores):
+    def _compute_update(mask, sign_value, prior_type, prior_lmbda, pre_wght, post_wght, score_type, pre, post,
+                        weights, scores):
         ## calculate synaptic score update values
         dS = _calc_update(
             pre, post, weights, scores, mask, signVal=sign_value, prior_type=prior_type, prior_lmbda=prior_lmbda,
-            pre_wght=pre_wght, post_wght=post_wght
+            pre_wght=pre_wght, post_wght=post_wght, score_type=score_type
         )
         return dS
 
@@ -265,12 +258,12 @@ class ScorePatchedSynapse(PatchedSynapse):
         ## calculate synaptic score update values
         dScores = ScorePatchedSynapse._compute_update(
             self.w_masks, self.sign_value, self.prior_type, self.prior_lmbda, self.pre_wght, self.post_wght,
-            pre, post, weights, scores
+            self.score_type, pre, post, weights, scores
         )
         ## conduct a step of optimization - get newly evolved synaptic score value matrix
         opt_params, [scores] = self.opt(opt_params, [scores], [dScores])
         ## Find the Sub-network given new scores
-        subnet = _get_subnet(scores, self.w_masks, self.n_keep)
+        subnet = get_subnet(scores, self.w_masks, self.score_type, n_keep=self.n_keep)
 
         # Update compartments
         self.opt_params.set(opt_params)
@@ -335,6 +328,7 @@ class ScorePatchedSynapse(PatchedSynapse):
             "weight_init": "Initialization conditions for (fixed) synaptic weight (W) values",
             "score_init": "Initialization conditions for synaptic score (S) values",
             "k": "Fraction of synapses kept in the sub-network",
+            "score_type": "Choice of score update and selection criterion",
             "resist_scale": "Resistance level scaling factor (applied to output of transformation)",
             "p_conn": "Probability of a connection existing (otherwise, it is masked to zero)",
             "sign_value": "Scalar flipping constant -- changes direction to Hebbian descent if < 0",
@@ -350,3 +344,8 @@ class ScorePatchedSynapse(PatchedSynapse):
                             "dS_{ij}/dt = eta * [(z_j * q_pre) * (z_i * q_post)] * W_{ij} * sign(S_{ij}) - g(S_{ij}) * prior_lmbda",
                 "hyperparameters": hyperparams}
         return info
+
+
+
+
+
