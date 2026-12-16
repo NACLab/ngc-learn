@@ -11,7 +11,7 @@ from ngclearn.components.synapses.attention.attentionPatchedSynapse import (_cre
                                                                                     _attend,
                                                                                     _attend_backward,
                                                                                     _backtransmit)
-from ngclearn.components.synapses.patched.scorePatchedSynapse import _get_subnet
+from ngclearn.operations.score import get_subnet
 
 
 def _calc_update(
@@ -211,7 +211,7 @@ class ScoreAttentionPatchedSynapse(AttentionPatchedSynapse):
         self.pre = Compartment(self.preVals)
         self.post = Compartment(self.postVals)
         self.scores = Compartment(scores)
-        self.subnet = Compartment(_get_subnet(scores, self.w_masks, self.n_keep))
+        self.subnet = Compartment(get_subnet(scores, self.w_masks, n_keep=self.n_keep))
         self.dScores = Compartment(scores * 0)
 
         self.opt_params = Compartment(get_opt_init_fn(optim_type)([self.scores.get()]), auto_save=False)
@@ -287,7 +287,7 @@ class ScoreAttentionPatchedSynapse(AttentionPatchedSynapse):
         ## conduct a step of optimization - get newly evolved synaptic score value matrix
         opt_params, [scores] = self.opt(opt_params, [scores], [dScores])
         ## Find the Sub-network given new scores
-        subnet = _get_subnet(scores, self.w_masks, self.n_keep)
+        subnet = get_subnet(scores, self.w_masks, n_keep=self.n_keep)
 
         # Update compartments
         self.opt_params.set(opt_params)
