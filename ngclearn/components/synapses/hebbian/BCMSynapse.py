@@ -2,8 +2,8 @@ from jax import random, numpy as jnp, jit
 from ngcsimlib import deprecate_args
 from ngclearn import compilable #from ngcsimlib.parser import compilable
 from ngclearn import Compartment #from ngcsimlib.compartment import Compartment
-
 from ngclearn.components.synapses.denseSynapse import DenseSynapse
+
 
 class BCMSynapse(DenseSynapse): # BCM-adjusted synaptic cable
     """
@@ -52,6 +52,8 @@ class BCMSynapse(DenseSynapse): # BCM-adjusted synaptic cable
         w_bound: maximum value to enforce over newly computed efficacies
             (default: 0.); must > 0. to be used
 
+        w_eps:
+
         w_decay: synaptic decay factor (default: 0.)
 
         weight_init: a kernel to drive initialization of this synaptic cable's values;
@@ -67,85 +69,112 @@ class BCMSynapse(DenseSynapse): # BCM-adjusted synaptic cable
 
     @deprecate_args(_rebind=True, resist_scale='g_conduct_factor')
     def __init__(
-            self,
-            name,
-            shape,
-            tau_w,
-            tau_theta,
-            theta0=-1.,
-            w_bound=0.,
-            w_decay=0.,
-            weight_init=None,
-            g_conduct_factor=1.,
-            p_conn=1.,
-            batch_size=1,
-            **kwargs
+        self,
+        name,
+        shape,
+        tau_w=2500.0,
+        tau_theta=150.0,
+        theta0=0.25,
+        w_bound=1.0,
+        w_eps=0.0,
+        w_decay=0.0,
+        weight_init=None,
+        g_conduct_factor=1.,
+        p_conn=1.,
+        mask=None,
+        batch_size=1,
+        **kwargs
     ):
         super().__init__(
-            name, shape, weight_init, None, g_conduct_factor, p_conn, batch_size=batch_size, **kwargs
+            name,
+            shape=shape,
+            weight_init=weight_init,
+            bias_init=None,
+            g_conduct_factor=g_conduct_factor,
+            p_conn=p_conn,
+            mask=mask,
+            batch_size=batch_size,
+            **kwargs
         )
 
-        ## Synapse and BCM hyper-parameters
+        ## synapse and BCM hyper-parameters
         self.shape = shape ## shape of synaptic efficacy matrix
         self.tau_w = tau_w ## time constant governing synaptic plasticity
         self.tau_theta = tau_theta ## time constant of threshold delta variables
         self.w_decay = w_decay ## synaptic decay factor
         self.w_bound = w_bound  ## soft weight constraint
+        self.w_eps = w_eps
         self.Rscale = g_conduct_factor ## post-transformation scale factor
         self.theta0 = theta0 #-1. ## initial condition for theta/threshold variables
 
-        ## Compartment setup
-        preVals = jnp.zeros((self.batch_size, shape[0]))
-        postVals = jnp.zeros((self.batch_size, shape[1]))
-        self.pre = Compartment(preVals) ## pre-synaptic statistic
-        self.post = Compartment(postVals) ## post-synaptic statistic
-        self.post_term = Compartment(postVals)
-        self.theta = Compartment(postVals + self.theta0) ## synaptic modification thresholds
-        self.dWeights = Compartment(self.weights.get() * 0)
+        ## compartment setup
+        self.pre = Compartment(jnp.zeros((batch_size, shape[0]))) ## pre-synaptic statistic
+        self.post = Compartment(jnp.zeros((batch_size, shape[1]))) # post-synaptic statistic
+        #self.post_term = Compartment(postVals)
+        self.theta = Compartment(jnp.full((1, shape[1]), theta0)) #postVals + self.theta0) ## synaptic modification thresholds
+        self.dWeights = Compartment(jnp.zeros(shape)) #self.weights.get() * 0)
 
     @compilable
-    def evolve(self, t, dt): #t, dt, tau_w, tau_theta, w_bound, w_decay, pre, post, theta, weights):
-        eps = 1e-7
-        post_term = self.post.get() * (self.post.get() - self.theta.get())  # post - theta
-        post_term = post_term * (1. / (self.theta.get() + eps))
-        dWeights = jnp.matmul(self.pre.get().T, post_term)
-        if self.w_bound > 0.:
-            dWeights = dWeights * (self.w_bound - jnp.abs(self.weights.get()))
-        ## update synaptic efficacies according to a leaky ODE
-        dWeights = -self.weights.get() * self.w_decay + dWeights
-        _W = self.weights.get() + dWeights * dt / self.tau_w
-        ## update synaptic modification threshold as a leaky ODE
-        dtheta = jnp.mean(jnp.square(self.post.get()), axis=0, keepdims=True)  ## batch avg
-        theta = self.theta.get() + (-self.theta.get() + dtheta) * dt / self.tau_theta
+    def evolve(self, t, dt, **kwargs):
+        th_bar = 0.05 # 1e-6
+        W, x, y, th = self.weights.get(), self.pre.get(), self.post.get(), jnp.maximum(self.theta.get(), th_bar)
+        B = x.shape[0] ## current batch-length
 
-        self.weights.set(_W) ## TODO: this should update?
-        self.theta.set(theta)
-        self.dWeights.set(dWeights)
-        self.post_term.set(post_term)
+        #dW = jnp.matmul(x.T, y * (y - th) / th) / self.batch_size
+        dW = (x.T @ (y * (y - th) / th)) * (1./ B)
+        if self.w_bound > 0.0:
+            dW = dW * (self.w_bound - jnp.abs(W))
+
+        ## update synaptic efficacies according to leaky integrator dynamics
+        W_next = W + (-self.w_decay * W + dW) * (dt / self.tau_w)
+        if self.w_bound > 0.0:
+            W_next = jnp.clip(W_next, self.w_eps, self.w_bound - self.w_eps)
+        ## update threshold according to leaky integrator dynamics
+        th_next = th + (-th + jnp.mean(y ** 2, axis=0, keepdims=True)) * (dt / self.tau_theta)
+
+        self.weights.set(W_next * self.mask.get())
+        self.theta.set(th_next)
+        self.dWeights.set(dW)
 
     @compilable
-    def reset(self):
-        preVals = jnp.zeros((self.batch_size.get(), self.shape.get()[0]))
-        postVals = jnp.zeros((self.batch_size.get(), self.shape.get()[1]))
+    def reset(self, **kwargs):
+        self.pre.set(jnp.zeros((self.batch_size, self.shape[0])))
+        self.post.set(jnp.zeros((self.batch_size, self.shape[1])))
+        self.dWeights.set(jnp.zeros(self.shape))
 
-        if not self.inputs.targeted:
-            self.inputs.set(preVals)
-        self.outputs.set(postVals)
-        self.pre.set(preVals)
-        self.post.set(postVals)
-        self.dWeights.set(jnp.zeros(self.shape.get()))
-        self.post_term.set(postVals)
-
-    # def save(self, directory, **kwargs):
-    #     file_name = directory + "/" + self.name + ".npz"
-    #     jnp.savez(file_name,
-    #               weights=self.weights.value, theta=self.theta.value)
+    # @compilable
+    # def evolve(self, t, dt): #t, dt, tau_w, tau_theta, w_bound, w_decay, pre, post, theta, weights):
+    #     eps = 1e-7
+    #     post_term = self.post.get() * (self.post.get() - self.theta.get())  # post - theta
+    #     post_term = post_term * (1. / (self.theta.get() + eps))
+    #     dWeights = jnp.matmul(self.pre.get().T, post_term)
+    #     if self.w_bound > 0.:
+    #         dWeights = dWeights * (self.w_bound - jnp.abs(self.weights.get()))
+    #     ## update synaptic efficacies according to a leaky ODE
+    #     dWeights = -self.weights.get() * self.w_decay + dWeights
+    #     _W = self.weights.get() + dWeights * dt / self.tau_w
+    #     ## update synaptic modification threshold as a leaky ODE
+    #     dtheta = jnp.mean(jnp.square(self.post.get()), axis=0, keepdims=True)  ## batch avg
+    #     theta = self.theta.get() + (-self.theta.get() + dtheta) * dt / self.tau_theta
     #
-    # def load(self, directory, **kwargs):
-    #     file_name = directory + "/" + self.name + ".npz"
-    #     data = jnp.load(file_name)
-    #     self.weights.set(data['weights'])
-    #     self.theta.set(data['theta'])
+    #     self.weights.set(_W)
+    #     self.theta.set(theta)
+    #     self.dWeights.set(dWeights)
+    #     self.post_term.set(post_term)
+
+    # @compilable
+    # def reset(self):
+    #     preVals = jnp.zeros((self.batch_size.get(), self.shape.get()[0]))
+    #     postVals = jnp.zeros((self.batch_size.get(), self.shape.get()[1]))
+    #
+    #     if not self.inputs.targeted:
+    #         self.inputs.set(preVals)
+    #     self.outputs.set(postVals)
+    #     self.pre.set(preVals)
+    #     self.post.set(postVals)
+    #     self.dWeights.set(jnp.zeros(self.shape.get()))
+    #     self.post_term.set(postVals)
+
 
     @classmethod
     def help(cls): ## component help function
