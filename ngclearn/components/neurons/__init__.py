@@ -1,10 +1,13 @@
-## point to rate-coded cell componet types
+## point to rate-coded cell component types
 from .graded.rateCell import RateCell
 from .graded.leakyNoiseCell import LeakyNoiseCell
 from .graded.gaussianErrorCell import GaussianErrorCell
 from .graded.laplacianErrorCell import LaplacianErrorCell
 from .graded.bernoulliErrorCell import BernoulliErrorCell
 from .graded.rewardErrorCell import RewardErrorCell
+#from .graded.kurtosisInfoMaxCell import KurtosisInfoMaxErrorCell
+#from .graded.mutualInfoErrorCell import MutualInfoErrorCell
+
 ## point to standard spiking cell component types
 from .spiking.sLIFCell import SLIFCell
 from .spiking.IFCell import IFCell

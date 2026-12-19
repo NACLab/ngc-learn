@@ -22,6 +22,13 @@ from .mpsSynapse import MPSSynapse
 ### dense competitive synaptic components/elements
 from .competitive.SOMSynapse import SOMSynapse
 
+## perturbative synaptic components
+from .perturbation.SPSASynapse import SPSASynapse
+from .perturbation.nodePerturbationSynapse import NodePerturbationSynapse
+## supervised synaptic components
+from .supervised.supSTDPSynapse import SupSTDPSynapse
+from .supervised.reSuMeSynapse import ReSuMeSynapse
+
 ## conv/deconv synaptic components
 from .convolution.convSynapse import ConvSynapse
 from .convolution.staticConvSynapse import StaticConvSynapse

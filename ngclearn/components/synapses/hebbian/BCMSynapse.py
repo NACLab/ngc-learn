@@ -97,7 +97,7 @@ class BCMSynapse(DenseSynapse): # BCM-adjusted synaptic cable
             **kwargs
         )
 
-        ## synapse and BCM hyper-parameters
+        ## Synapse and BCM hyper-parameters
         self.shape = shape ## shape of synaptic efficacy matrix
         self.tau_w = tau_w ## time constant governing synaptic plasticity
         self.tau_theta = tau_theta ## time constant of threshold delta variables
@@ -157,7 +157,7 @@ class BCMSynapse(DenseSynapse): # BCM-adjusted synaptic cable
     #     dtheta = jnp.mean(jnp.square(self.post.get()), axis=0, keepdims=True)  ## batch avg
     #     theta = self.theta.get() + (-self.theta.get() + dtheta) * dt / self.tau_theta
     #
-    #     self.weights.set(_W)
+    #     self.weights.set(_W) ## TODO: this should update?
     #     self.theta.set(theta)
     #     self.dWeights.set(dWeights)
     #     self.post_term.set(post_term)

@@ -104,7 +104,8 @@ class LIFCell(JaxComponent): ## leaky integrate-and-fire cell
             integration_type="euler", 
             surrogate_type="straight_through",
             v_min=None, 
-            max_one_spike=False, 
+            max_one_spike=False,
+            batch_size=1,
             key=None
     ):
         super().__init__(name, key)
@@ -133,7 +134,7 @@ class LIFCell(JaxComponent): ## leaky integrate-and-fire cell
         self.thr = thr ## (fixed) base value for threshold  #-52 # -72. # mV
 
         ## Layer Size Setup
-        self.batch_size = 1
+        self.batch_size = batch_size #1
         self.n_units = n_units
 
         self.spike_fx, self.d_spike_fx = arctan_estimator() ## arctan

@@ -5,4 +5,7 @@ from .gaussianErrorCell import GaussianErrorCell
 from .laplacianErrorCell import LaplacianErrorCell
 from .bernoulliErrorCell import BernoulliErrorCell
 from .rewardErrorCell import RewardErrorCell
+#from .kurtosisInfoMaxCell import KurtosisInfoMaxErrorCell
+#from .mutualInfoErrorCell import MutualInfoErrorCell
+#from .infoBottleneckErrorCell import InfoBottleneckErrorCell
 

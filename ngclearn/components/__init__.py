@@ -7,6 +7,8 @@ from .neurons.graded.gaussianErrorCell import GaussianErrorCell
 from .neurons.graded.laplacianErrorCell import LaplacianErrorCell
 from .neurons.graded.bernoulliErrorCell import BernoulliErrorCell
 from .neurons.graded.rewardErrorCell import RewardErrorCell
+from .neurons.graded.kurtosisInfoMaxCell import KurtosisInfoMaxErrorCell
+from .neurons.graded.mutualInfoErrorCell import MutualInfoErrorCell
 
 ## point to standard spiking cell component types
 from .neurons.spiking.sLIFCell import SLIFCell
@@ -56,6 +58,11 @@ from .synapses.STPDenseSynapse import STPDenseSynapse
 from .synapses.exponentialSynapse import ExponentialSynapse
 from .synapses.doubleExpSynapse import DoubleExpSynapse
 from .synapses.alphaSynapse import AlphaSynapse
+## perturbative / supervised synaptic components
+from .synapses.perturbation.SPSASynapse import SPSASynapse
+from .synapses.perturbation.nodePerturbationSynapse import NodePerturbationSynapse
+from .synapses.supervised.supSTDPSynapse import SupSTDPSynapse
+from .synapses.supervised.reSuMeSynapse import ReSuMeSynapse
 
 ## point to convolutional component types
 from .synapses.convolution.convSynapse import ConvSynapse
