@@ -82,6 +82,7 @@ from .synapses.patched.patchedSynapse import PatchedSynapse
 from .synapses.patched.staticPatchedSynapse import StaticPatchedSynapse
 from .synapses.patched.scorePatchedSynapse import ScorePatchedSynapse
 from .synapses.patched.hebbianPatchedSynapse import HebbianPatchedSynapse
+from .synapses.patched.hebbianScorePatchedSynapse import HebbianScorePatchedSynapse
 
 ## point to attention patched synaptic components
 from .synapses.attention.attentionPatchedSynapse import AttentionPatchedSynapse

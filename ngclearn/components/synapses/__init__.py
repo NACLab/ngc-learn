@@ -46,8 +46,9 @@ from .modulated.MSTDPETSynapse import MSTDPETSynapse
 ## patched synaptic components
 from .patched.patchedSynapse import PatchedSynapse
 from .patched.staticPatchedSynapse import StaticPatchedSynapse
-from .patched.scorePatchedSynapse import ScorePatchedSynapse
 from .patched.hebbianPatchedSynapse import HebbianPatchedSynapse
+from .patched.scorePatchedSynapse import ScorePatchedSynapse
+from .patched.hebbianScorePatchedSynapse import HebbianScorePatchedSynapse
 
 ## attention patched synaptic components
 from .attention.attentionPatchedSynapse import AttentionPatchedSynapse
