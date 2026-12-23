@@ -132,10 +132,13 @@ class SupSTDPSynapse(DenseSynapse):
         is_teacher = (self.teacher_period > 0.0) & (jnp.mod(jnp.round(t / dt), max(self.teacher_period, 1.0)) == 0.0)
         s_out_eff = jnp.where(is_teacher, jnp.maximum(s_out, y_tgt), s_out)
         mod = jnp.where(y_tgt > 0.5, 1.0, -1.0)
-        dW = (self.a_plus * jnp.matmul(x_tr.T, s_out_eff * mod) -
-              self.a_minus * jnp.matmul(s_in.T, y_tr * mod)) / self.batch_size
+        dW = (
+            self.a_plus * jnp.matmul(x_tr.T, s_out_eff * mod) -
+            self.a_minus * jnp.matmul(s_in.T, y_tr * mod)
+        ) / self.batch_size # * 1/B => yields expectation (batch-wise)
         dW = dW * (self.w_bound - W) if self.w_bound > 0.0 else dW
         W_next = jnp.clip(W + self.eta * dW, self.w_eps, self.w_bound - self.w_eps) if self.w_bound > 0.0 else W + self.eta * dW
+        ## apply weight constraints/normalization 
         W_next = SupSTDPSynapse._apply_weight_norm(W_next, self.weight_norm, self.norm_scale)
 
         self.weights.set(W_next)
@@ -148,3 +151,4 @@ class SupSTDPSynapse(DenseSynapse):
         self.post_spike.set(jnp.zeros((self.batch_size, self.shape[1])))
         self.post_trace.set(jnp.zeros((self.batch_size, self.shape[1])))
         self.dWeights.set(jnp.zeros(self.shape))
+

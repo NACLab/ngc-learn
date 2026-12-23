@@ -99,6 +99,7 @@ class LIFCell(JaxComponent): ## leaky integrate-and-fire cell
             conduct_leak=1., 
             tau_theta=1e7,
             theta_plus=0.05, 
+            shared_theta=True, 
             refract_time=5., 
             one_spike=False, 
             integration_type="euler", 
@@ -148,7 +149,11 @@ class LIFCell(JaxComponent): ## leaky integrate-and-fire cell
         self.s = Compartment(restVals, display_name="Spikes")
         self.s_raw = Compartment(restVals, display_name="Raw Spike Pulses")
         self.rfr = Compartment(restVals + self.refract_T, display_name="Refractory Time Period", units="ms")
-        self.thr_theta = Compartment(restVals, display_name="Threshold Adaptive Shift", units="mV")
+        
+        self.shared_theta = shared_theta
+        theta_shape = (1, n_units) if shared_theta else (batch_size, n_units)
+        #self.theta = Compartment(jnp.zeros(theta_shape))
+        self.thr_theta = Compartment(jnp.zeros(theta_shape), display_name="Threshold Adaptive Shift", units="mV")
         self.tols = Compartment(restVals, display_name="Time-of-Last-Spike", units="ms") ## time-of-last-spike
         self.surrogate = Compartment(restVals + 1., display_name="Surrogate State Value")
         self.v_thr = Compartment(restVals + self.thr)
@@ -211,9 +216,14 @@ class LIFCell(JaxComponent): ## leaky integrate-and-fire cell
             rS = nn.one_hot(jnp.argmax(self.v.get(), axis=1), num_classes=s.shape[1], dtype=jnp.float32) ## get max-volt spike
             s = s * rS ## mask out non-max volt spikes
 
-        if self.tau_theta > 0.:
-            ## run one integration step for threshold dynamics
-            thr_theta = LIFCell._update_theta(dt, self.thr_theta.get(), raw_s, self.tau_theta, self.theta_plus) #.get())
+        if self.tau_theta > 0.: ## run one integration step for threshold dynamics
+            theta = self.thr_theta.get()
+            _sp = raw_s # s
+            spike_drive = jnp.mean(_sp, axis=0, keepdims=True) if self.shared_theta else _sp
+            thr_theta = theta_next = theta - theta * (dt / self.tau_theta) + (self.theta_plus * spike_drive)
+
+            #thr_theta = LIFCell._update_theta(dt, self.thr_theta.get(), raw_s, self.tau_theta, self.theta_plus) #.get())
+            
             self.thr_theta.set(thr_theta)
             self.v_thr.set(self.thr + thr_theta)
 

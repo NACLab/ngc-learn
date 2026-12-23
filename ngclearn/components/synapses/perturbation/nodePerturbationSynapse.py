@@ -267,3 +267,4 @@ class NodePerturbationSynapse(DenseSynapse):
     @compilable
     def reset(self, **kwargs):
         pass ## pass-through this reset command (no-op)
+

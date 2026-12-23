@@ -131,7 +131,8 @@ class TraceSTDPSynapse(DenseSynapse): # power-law / trace-based STDP
             else:
                 dWpre = 0.
 
-        dW = (dWpost + dWpre)
+        B = self.preSpike.get().shape[0]
+        dW = (dWpost + dWpre) / B
         return dW
 
     @compilable
@@ -151,8 +152,8 @@ class TraceSTDPSynapse(DenseSynapse): # power-law / trace-based STDP
 
     @compilable
     def reset(self):
-        preVals = jnp.zeros((self.batch_size.get(), self.shape.get()[0]))
-        postVals = jnp.zeros((self.batch_size.get(), self.shape.get()[1]))
+        preVals = jnp.zeros((self.batch_size, self.shape[0]))
+        postVals = jnp.zeros((self.batch_size, self.shape[1]))
 
         if not self.inputs.targeted:
             self.inputs.set(preVals)
@@ -161,8 +162,7 @@ class TraceSTDPSynapse(DenseSynapse): # power-law / trace-based STDP
         self.postSpike.set(postVals)
         self.preTrace.set(preVals)
         self.postTrace.set(postVals)
-        self.dWeights.set(jnp.zeros(self.shape.get()))
-
+        self.dWeights.set(jnp.zeros(self.shape))
 
     @classmethod
     def help(cls): ## component help function

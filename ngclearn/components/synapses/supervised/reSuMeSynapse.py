@@ -116,9 +116,10 @@ class ReSuMeSynapse(DenseSynapse):
         # W_next = W_next / (jnp.linalg.norm(W_next, axis=0, keepdims=True) + 1e-8)
 
         err = s_d - s_out
-        dW_raw = (jnp.matmul(x_tr.T, err) +
-                  self.a_d * jnp.sum(err, axis=0, keepdims=True) +
-                  jnp.matmul(s_in.T, yd_tr - y_tr)) / self.batch_size
+        dW_raw = (
+            jnp.matmul(x_tr.T, err) +
+            self.a_d * jnp.sum(err, axis=0, keepdims=True
+        ) + jnp.matmul(s_in.T, yd_tr - y_tr)) / self.batch_size ## * 1 / B => yields an expectation (batch-wise)
         ## apply soft-bounding to (LTP) updates
         dW = jnp.where(dW_raw > 0.0, dW_raw * (self.w_bound - W), dW_raw * W) if self.w_bound > 0.0 else dW_raw
         W_next = jnp.clip(W + self.eta * dW, self.w_eps, self.w_bound - self.w_eps) if self.w_bound > 0.0 else W + self.eta * dW
@@ -136,3 +137,4 @@ class ReSuMeSynapse(DenseSynapse):
         self.target_spike.set(jnp.zeros((self.batch_size, self.shape[1])))
         self.target_trace.set(jnp.zeros((self.batch_size, self.shape[1])))
         self.dWeights.set(jnp.zeros(self.shape))
+

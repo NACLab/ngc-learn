@@ -95,6 +95,9 @@ def create_function(fun_name, args=None):
     elif fun_name == "sigmoid":
         fx = sigmoid
         dfx = d_sigmoid
+    elif fun_name == "hard_sigmoid":
+        fx = hard_sigmoid
+        dfx = d_hard_sigmoid
     elif fun_name == "relu":
         fx = relu
         dfx = d_relu
@@ -650,6 +653,18 @@ def inverse_logistic(x, clip_bound=0.03):
     if clip_bound > 0.0:
         x_ = jnp.clip(x_, clip_bound, 1.0 - clip_bound)
     return jnp.log( x_/((1.0 - x_) + 1e-6) )
+
+@jit
+def hard_sigmoid(x): ## Scellier & Bengio (2017) hard-sigmoid: clip(x, 0, 1)
+    return jnp.where(x < 0.0, 0.05 * x, jnp.where(x > 1.0, 1.0 + 0.05 * (x - 1.0), x))
+    #return jnp.clip(0.5 * x + 0.5, 0.0, 1.0)
+    #return jnp.clip(x, 0.0, 1.0)
+
+@jit
+def d_hard_sigmoid(x):
+    return jnp.where((x >= 0.0) & (x <= 1.0), 1.0, 0.05)
+    #return jnp.where((x >= -1.0) & (x <= 1.0), 0.5, 0.0)
+    #return jnp.where((x >= 0.0) & (x <= 1.0), 1.0, 0.0)
 
 @jit
 def swish(x, beta):

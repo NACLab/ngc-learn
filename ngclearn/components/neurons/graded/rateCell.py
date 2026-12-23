@@ -381,8 +381,8 @@ class RateCell(JaxComponent): ## Rate-coded/real-valued cell
 
         ## ═══════════════════════════════════════════════
         ## Update compartments
-        self.j.set(j)
-        self.j_td.set(j_td)
+        #self.j.set(j)
+        #self.j_td.set(j_td)
         self.z.set(z)
         self.zF.set(zF)
         self.mu_top.set(mu_top)
@@ -406,8 +406,10 @@ class RateCell(JaxComponent): ## Rate-coded/real-valued cell
             _shape = (self.batch_size, self.shape[0], self.shape[1], self.shape[2])
         restVals = jnp.zeros(_shape)
 
-        self.j.set(restVals)
-        self.j_td.set(restVals)
+        if not self.j.targeted:
+            self.j.set(restVals)
+        if not self.j_td.targeted:
+            self.j_td.set(restVals)
         self.z.set(restVals)
         self.zF.set(restVals)
         self.mu_top.set(restVals)
