@@ -1,22 +1,20 @@
-# %%
-
 import jax
 import pickle
 from jax import random, numpy as jnp, jit
 from functools import partial
 from ngclearn.utils.optim import get_opt_init_fn, get_opt_step_fn
 
-from ngclearn import compilable #from ngcsimlib.parser import compilable
-from ngclearn import Compartment #from ngcsimlib.compartment import Compartment
+from ngclearn import compilable
+from ngclearn import Compartment
 from ngclearn.components.synapses import DenseSynapse
 from ngclearn.utils import tensorstats
 from ngcsimlib import deprecate_args
 from ngclearn.utils.io_utils import save_pkl, load_pkl
 
-@partial(jit, static_argnums=[3, 4, 5, 6, 7, 8, 9])
+@partial(jit, static_argnums=[3, 4, 6, 7, 8, 9])
 def _calc_update(
-        pre, post, W, w_bound, is_nonnegative=True, signVal=1., prior_type=None, prior_lmbda=0., pre_wght=1.,
-        post_wght=1.
+    pre, post, W, w_bound, is_nonnegative=True, signVal=1., prior_type=None, prior_lmbda=0.,
+    pre_wght=1., post_wght=1.
 ):
     """
     Compute a tensor of adjustments to be applied to a synaptic value matrix.
@@ -62,13 +60,13 @@ def _calc_update(
     if prior_type == "l1l2" or prior_type == "elastic_net":
         l1_ratio = prior_lmbda[1]
         prior_scale = prior_lmbda[0]
-        dW_reg = -jnp.sign(W) * l1_ratio - W * (1-l1_ratio)/2
+        dW_reg = -jnp.sign(W) * l1_ratio - W * (1 - l1_ratio) / 2
         dW_reg = dW_reg * prior_scale
     ## produce final update/adjustment
     dW = dW + dW_reg
     return dW * signVal, db * signVal
 
-@partial(jit, static_argnums=[1,2])
+@partial(jit, static_argnums=[1, 2])
 def _enforce_constraints(W, w_bound, is_nonnegative=True):
     """
     Enforces constraints that the (synaptic) efficacies/values within matrix
@@ -103,6 +101,8 @@ class HebbianSynapse(DenseSynapse):
     | outputs - output signals (transformation induced by synapses)
     | weights - current value matrix of synaptic efficacies
     | biases - current value vector of synaptic bias values
+    | eta - current (dynamic) learning rate / step-size
+    | sign_value - current sign multiplier
     | key - JAX PRNG key
     | --- Synaptic Plasticity Compartments: ---
     | pre - pre-synaptic signal to drive first term of Hebbian update (takes in external signals)
@@ -185,6 +185,7 @@ class HebbianSynapse(DenseSynapse):
             post_wght=1.,
             p_conn=1.,
             g_conduct_factor=1.,
+            avg_batch=False,
             batch_size=1,
             **kwargs
     ):
@@ -211,23 +212,27 @@ class HebbianSynapse(DenseSynapse):
         self.w_bound = w_bound
         self.pre_wght = pre_wght
         self.post_wght = post_wght
-        self.eta = eta
         self.is_nonnegative = is_nonnegative
-        self.sign_value = sign_value
+        self.avg_batch = avg_batch
 
-        ## optimization / adjustment properties (given learning dynamics above)
-        self.opt = get_opt_step_fn(optim_type, eta=self.eta)
+        ## optimization / adjustment properties (unit eta=1.0 allows dynamic self.eta scaling)
+        self.init_eta = eta
+        self.opt = get_opt_step_fn(optim_type, eta=eta)
 
         # compartments (state of the cell, parameters, will be updated through stateless calls)
         self.preVals = jnp.zeros((self.batch_size, shape[0]))
         self.postVals = jnp.zeros((self.batch_size, shape[1]))
         self.pre = Compartment(self.preVals)
         self.post = Compartment(self.postVals)
+        self.eta = Compartment(eta)
+        self.sign_value = Compartment(sign_value)
+        self.apply_update = Compartment(1.0)
         self.dWeights = Compartment(jnp.zeros(shape))
-        self.dBiases = Compartment(jnp.zeros(shape[1]))
+        self.dBiases = Compartment(jnp.zeros((1, shape[1])))
+        self.dW_acc = Compartment(jnp.zeros(shape))
+        self.db_acc = Compartment(jnp.zeros((1, shape[1])))
 
-        #key, subkey = random.split(self.key.value)
-        # NOTE: we don't save this compartment directly because it is a tuple can cannot be saved directly by numpy
+        # NOTE: we don't save this compartment directly b/c it is a tuple and cannot be saved directly by numpy
         self.opt_params = Compartment(
             get_opt_init_fn(optim_type)([self.weights.get(), self.biases.get()] if bias_init else [self.weights.get()]),
             auto_save=False
@@ -235,19 +240,16 @@ class HebbianSynapse(DenseSynapse):
 
     def save(self, directory: str):
         super().save(directory)
-        # Also save the optimizer parameters
         save_pkl(directory, self.name + "_opt_params", self.opt_params.get())
 
     def load(self, directory: str):
         super().load(directory)
-        # load the optimizer parameters in a custom way
         self.opt_params.set(load_pkl(directory, self.name + "_opt_params"))
 
     @staticmethod
     def _compute_update(
-            w_bound, is_nonnegative, sign_value, prior_type, prior_lmbda, pre_wght, post_wght, pre, post, weights
-    ):
-        ## calculate synaptic update values
+        w_bound, is_nonnegative, sign_value, prior_type, prior_lmbda, pre_wght, post_wght, pre, post, weights
+    ): ## calculate synaptic update values
         dW, db = _calc_update(
             pre, post, weights, w_bound, is_nonnegative=is_nonnegative,
             signVal=sign_value, prior_type=prior_type, prior_lmbda=prior_lmbda, pre_wght=pre_wght,
@@ -256,56 +258,80 @@ class HebbianSynapse(DenseSynapse):
 
     @compilable
     def calc_update(self):
-        # Get the variables
+        ## get variables
         pre = self.pre.get()
         post = self.post.get()
         weights = self.weights.get()
-        biases = self.biases.get()
-        #opt_params = self.opt_params.get()
+        sign_value = self.sign_value.get()
 
         ## calculate synaptic update values
         dWeights, dBiases = HebbianSynapse._compute_update(
-            self.w_bound, self.is_nonnegative, self.sign_value, self.prior_type, self.prior_lmbda, self.pre_wght,
+            self.w_bound, self.is_nonnegative, sign_value, self.prior_type, self.prior_lmbda, self.pre_wght,
             self.post_wght, pre, post, weights
         )
+        if self.avg_batch:
+            batch_scale = 1.0 / pre.shape[0]
+            dWeights = dWeights * batch_scale
+            dBiases = dBiases * batch_scale
 
         self.dWeights.set(dWeights)
         self.dBiases.set(dBiases)
-        #self.opt_params.set(opt_params)
 
     @compilable
     def evolve(self, dt):
-        # Get the variables
+        ## get variables
         pre = self.pre.get()
         post = self.post.get()
         weights = self.weights.get()
         biases = self.biases.get()
-        opt_params = self.opt_params.get() 
+        opt_params = self.opt_params.get()
+        eta = self.eta.get()
+        sign_value = self.sign_value.get()
+        do_apply = self.apply_update.get() > 0.5
 
-        ## calculate synaptic update values
-        dWeights, dBiases = HebbianSynapse._compute_update(
-            self.w_bound, self.is_nonnegative, self.sign_value, self.prior_type, self.prior_lmbda, self.pre_wght, self.post_wght,
-            pre, post, weights
+        ## calculate instantaneous synaptic update values for current phase
+        dW_inst, db_inst = HebbianSynapse._compute_update(
+            self.w_bound, self.is_nonnegative, sign_value, self.prior_type, self.prior_lmbda, self.pre_wght,
+            self.post_wght, pre, post, weights
         )
+        if self.avg_batch:
+            batch_scale = 1.0 / pre.shape[0]
+            dW_inst = dW_inst * batch_scale
+            db_inst = db_inst * batch_scale
 
-        #if "W1" in self.name:
-        #    print("dWn: ", jnp.linalg.norm(dWeights))
-        #    print(" Wn: ", jnp.linalg.norm(weights))
+        ## accumulate across phases
+        dWeights = self.dW_acc.get() + dW_inst
+        dBiases = self.db_acc.get() + db_inst
 
-        ## conduct a step of optimization - get newly evolved synaptic weight value matrix
+        ## conduct a step of optimization (scaled by dynamic eta)
+        eta_scale = (eta / self.init_eta) if self.init_eta != 0. else 0.
+
+        ## conduct a step of optimization (unscaled input gradients so Adam/SGD behave identically to original)
         if self.bias_init != None:
-            opt_params, [weights, biases] = self.opt(opt_params, [weights, biases], [dWeights, dBiases])
-        else:
-            # ignore db since no biases configured
-            opt_params, [weights] = self.opt(opt_params, [weights], [dWeights])
-        #if "W1" in self.name:
-        #    print("dWn: ", jnp.linalg.norm(dWeights))
-        #    print(" Wn: ", jnp.linalg.norm(weights))
+            next_opt_params, [opt_weights, opt_biases] = self.opt(
+                opt_params, [weights, biases], [dWeights, dBiases]
+            )
+            next_weights = weights + (opt_weights - weights) * eta_scale
+            next_biases = biases + (opt_biases - biases) * eta_scale
+        else: ## ignore db since no biases configured
+            next_opt_params, [opt_weights] = self.opt(
+                opt_params, [weights], [dWeights]
+            )
+            next_weights = weights + (opt_weights - weights) * eta_scale
+            next_biases = biases
 
         ## ensure synaptic efficacies adhere to constraints
-        weights = _enforce_constraints(weights, self.w_bound, is_nonnegative=self.is_nonnegative)
-        ## TODO: temporary fix
-        weights = weights * self.mask.get()
+        next_weights = _enforce_constraints(next_weights, self.w_bound, is_nonnegative=self.is_nonnegative)
+        next_weights = next_weights * self.mask.get()
+
+        ## conditionally commit updates and reset accumulators when apply_update == 1.0
+        weights = jnp.where(do_apply, next_weights, weights)
+        biases = jnp.where(do_apply, next_biases, biases)
+        opt_params = jax.tree_util.tree_map(
+            lambda new_p, old_p: jnp.where(do_apply, new_p, old_p), next_opt_params, opt_params
+        )
+        dW_acc = jnp.where(do_apply, jnp.zeros(self.shape), dWeights)
+        db_acc = jnp.where(do_apply, jnp.zeros((1, self.shape[1])), dBiases)
 
         # Update compartments
         self.opt_params.set(opt_params)
@@ -313,9 +339,11 @@ class HebbianSynapse(DenseSynapse):
         self.biases.set(biases)
         self.dWeights.set(dWeights)
         self.dBiases.set(dBiases)
+        self.dW_acc.set(dW_acc)
+        self.db_acc.set(db_acc)
 
     @compilable
-    def reset(self): #, batch_size, shape):
+    def reset(self):
         preVals = jnp.zeros((self.batch_size, self.shape[0]))
         postVals = jnp.zeros((self.batch_size, self.shape[1]))
         if not self.inputs.targeted:
@@ -324,7 +352,9 @@ class HebbianSynapse(DenseSynapse):
         self.pre.set(preVals) # pre
         self.post.set(postVals) # post
         self.dWeights.set(jnp.zeros(self.shape)) # dW
-        self.dBiases.set(jnp.zeros(self.shape[1])) # db
+        self.dBiases.set(jnp.zeros((1, self.shape[1]))) # db
+        self.dW_acc.set(jnp.zeros(self.shape)) # dW_acc
+        self.db_acc.set(jnp.zeros((1, self.shape[1]))) # db_acc
 
     @classmethod
     def help(cls): ## component help function
@@ -337,14 +367,19 @@ class HebbianSynapse(DenseSynapse):
             "inputs":
                 {"inputs": "Takes in external input signal values",
                  "pre": "Pre-synaptic statistic for Hebb rule (z_j)",
-                 "post": "Post-synaptic statistic for Hebb rule (z_i)"},
+                 "post": "Post-synaptic statistic for Hebb rule (z_i)",
+                 "eta": "Dynamic learning rate modulator",
+                 "sign_value": "Dynamic directional/phase scaling factor",
+                 "apply_update": "Flag (>0.5) controlling whether accumulated updates are applied"},
             "states":
                 {"weights": "Synapse efficacy/strength parameter values",
                  "biases": "Base-rate/bias parameter values",
+                 "dW_acc": "Multi-phase accumulated weight adjustment matrix",
+                 "db_acc": "Multi-phase accumulated bias adjustment vector",
                  "key": "JAX PRNG key"},
             "analytics":
                 {"dWeights": "Synaptic weight value adjustment matrix produced at time t",
-                 "dBiases": "Synaptic bias/base-rate value adjustment vector produced at time t"},
+                "dBiases": "Synaptic bias/base-rate value adjustment vector produced at time t"},
             "outputs":
                 {"outputs": "Output of synaptic transformation"},
         }
@@ -356,20 +391,22 @@ class HebbianSynapse(DenseSynapse):
             "g_conduct_factor": "Conductance level scaling factor (applied to output of transformation)",
             "p_conn": "Probability of a connection existing (otherwise, it is masked to zero)",
             "is_nonnegative": "Should synapses be constrained to be non-negative post-updates?",
-            "sign_value": "Scalar `flipping` constant -- changes direction to Hebbian descent if < 0",
-            "eta": "Global (fixed) learning rate",
+            "sign_value": "Initial scalar flipping constant -- changes direction to Hebbian descent if < 0",
+            "eta": "Initial global learning rate",
             "pre_wght": "Pre-synaptic weighting coefficient (q_pre)",
             "post_wght": "Post-synaptic weighting coefficient (q_post)",
             "w_bound": "Soft synaptic bound applied to synapses post-update",
             "prior": "prior name and value for synaptic updating prior",
+            "avg_batch": "Normalize Hebbian updates by mini-batch size (Default: False)",
             "optim_type": "Choice of optimizer to adjust synaptic weights"
         }
-        info = {cls.__name__: properties,
+        info = {cls.name: properties,
                 "compartments": compartment_props,
                 "dynamics": "outputs = [(W * Rscale) * inputs] + b ;"
                             "dW_{ij}/dt = eta * [(z_j * q_pre) * (z_i * q_post)] - g(W_{ij}) * prior_lmbda",
                 "hyperparameters": hyperparams}
         return info
+
 
 if __name__ == '__main__':
     from ngcsimlib.context import Context
@@ -378,3 +415,4 @@ if __name__ == '__main__':
                              sign_value=-1.0, prior=("l1l2", 0.001))
     print(Wab)
     print(Wab.opt_params.get())
+
