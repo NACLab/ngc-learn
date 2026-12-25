@@ -329,7 +329,7 @@ def measure_ACC(mu, y, extract_label_indx=True): ## measures/calculates accuracy
             and N is the number of patterns examined
 
         y: target / ground-truth (design) matrix; shape is (N x C) OR an array
-            of class integers of length N (with "extract_label_indx = True")
+            of class integers of length N (with "extract_label_indx = False")
 
         extract_label_indx: run an argmax to pull class integer indices from
             "y", assuming y is a one-hot binary encoding matrix (Default: True),
@@ -340,6 +340,7 @@ def measure_ACC(mu, y, extract_label_indx=True): ## measures/calculates accuracy
         scalar accuracy score
     """
     guess = jnp.argmax(mu, axis=1)
+    lab = y
     if extract_label_indx:
         lab = jnp.argmax(y, axis=1)
     acc = jnp.sum( jnp.equal(guess, lab) )/(y.shape[0] * 1.)
