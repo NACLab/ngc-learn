@@ -11,6 +11,7 @@ import pytest
 from jax import numpy as jnp
 
 from ngclearn.utils.metric_utils import (
+    measure_ACC,
     measure_breadthOfTuningCurve,
     measure_fanoFactor,
     measure_firingRate,
@@ -186,3 +187,22 @@ def test_gaussian_kld_2d_correlated_closed_form(use_chol_prec):
         + diff @ sigma2_inv @ diff
     )
     assert jnp.allclose(kld, expected, atol=1e-5)
+
+
+## ---------------------------------------------------------------------
+## measure_ACC
+## ---------------------------------------------------------------------
+
+def test_acc_with_one_hot_targets():
+    """Two of the three arg-max predictions match the one-hot targets."""
+    mu = jnp.array([[0.1, 0.9], [0.8, 0.2], [0.3, 0.7]])
+    y = jnp.array([[0.0, 1.0], [1.0, 0.0], [1.0, 0.0]])
+    assert jnp.allclose(measure_ACC(mu, y), 2.0 / 3.0)
+
+
+def test_acc_with_class_index_targets():
+    """Class-index targets give the same accuracy as their one-hot form."""
+    mu = jnp.array([[0.1, 0.9], [0.8, 0.2], [0.3, 0.7]])
+    labels = jnp.array([1, 0, 0])
+    acc = measure_ACC(mu, labels, extract_label_indx=False)
+    assert jnp.allclose(acc, 2.0 / 3.0)
